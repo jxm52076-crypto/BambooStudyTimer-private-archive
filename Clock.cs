@@ -6,11 +6,31 @@ using System.Xml.Serialization;
 
 namespace Bamboo
 {
+    public class TaskTime
+    {
+        public string Name;
+        public long Milliseconds;
+    }
+
     public class Day
     {
         public string Date;
         public long Milliseconds;
         public string Note;
+        public List<TaskTime> Tasks = new List<TaskTime>();
+
+        public void AddTime(string name, long ms)
+        {
+            Milliseconds += ms;
+            if (string.IsNullOrWhiteSpace(name)) return;
+            TaskTime row = Tasks.Find(t => t.Name == name);
+            if (row == null)
+            {
+                row = new TaskTime { Name = name };
+                Tasks.Add(row);
+            }
+            row.Milliseconds += ms;
+        }
     }
 
     public enum Mode { Running, Paused, Finished }
@@ -20,7 +40,8 @@ namespace Bamboo
         public List<Day> Days = new List<Day>();
         public string Today;
         public long Session;
-        public Mode State;
+        public Mode State = Mode.Finished;
+        public string TaskName;
         public bool Pinned;
         public int IdleMinutes = 5;
 
@@ -51,6 +72,18 @@ namespace Bamboo
                 if (data.IdleMinutes < 1 || data.IdleMinutes > 60) data.IdleMinutes = 5;
                 return data;
             }
+        }
+
+        // Old versions kept an unnamed session running. Preserve that time separately.
+        public void PrepareForOpen()
+        {
+            if (string.IsNullOrWhiteSpace(TaskName))
+            {
+                if (Session > 0 && Today != null) GetOrCreate(Today).Milliseconds += Session;
+                Session = 0;
+                State = Mode.Finished;
+            }
+            else if (State == Mode.Running) State = Mode.Paused;
         }
 
         public void Save(string path)
@@ -99,7 +132,7 @@ namespace Bamboo
         {
             if (Data.Session > 0 && Data.Today != null)
             {
-                Data.GetOrCreate(Data.Today).Milliseconds += Data.Session;
+                Data.GetOrCreate(Data.Today).AddTime(Data.TaskName, Data.Session);
             }
             Data.Session = 0;
         }
@@ -111,8 +144,22 @@ namespace Bamboo
             Data.Today = date;
         }
 
+        public bool Start(string name)
+        {
+            if (Data.State != Mode.Finished || string.IsNullOrWhiteSpace(name)) return false;
+            try { System.Xml.XmlConvert.VerifyXmlChars(name); }
+            catch (System.Xml.XmlException) { return false; }
+            Data.TaskName = name.Trim();
+            Data.State = Mode.Running;
+            return true;
+        }
         public void Reset() { Data.Session = 0; }
-        public void Finish() { Commit(); Data.State = Mode.Finished; }
+        public void Finish()
+        {
+            Commit();
+            Data.TaskName = null;
+            Data.State = Mode.Finished;
+        }
 
         public void Sample(DateTime now, long tick, long idle, bool blocked)
         {
