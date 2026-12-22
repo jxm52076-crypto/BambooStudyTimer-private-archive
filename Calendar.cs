@@ -121,6 +121,7 @@ namespace Bamboo
             todayCell = null;
             for (int i=0; i<offset; i++) dates.Children.Add(new Border());
             for (int day=1;day<=count;day++) dates.Children.Add(DateButton(first.AddDays(day-1)));
+            DrawTasks();
             UpdateTotals();
         }
 
@@ -161,12 +162,55 @@ namespace Bamboo
             return button;
         }
 
+        TextBlock runningDuration;
+        long runningBase;
+
+        void DrawTasks()
+        {
+            string key = StudyClock.Key(selected);
+            var day = data.Days.Find(d => d.Date == key) ?? new Day();
+            var rows = Get<StackPanel>("TaskRows");
+            rows.Children.Clear();
+            runningDuration = null;
+            runningBase = 0;
+            string current = key == data.Today ? data.TaskName : null;
+            if (current != null)
+            {
+                var earlier = day.Tasks.Find(t => t.Name == current);
+                runningBase = earlier == null ? 0 : earlier.Milliseconds;
+                runningDuration = AddTaskRow(rows,current,runningBase);
+            }
+            foreach (var task in day.Tasks)
+                if (task.Name != current) AddTaskRow(rows,task.Name,task.Milliseconds);
+            long old = day.Milliseconds - day.Tasks.Sum(t => t.Milliseconds);
+            if (old > 0) AddTaskRow(rows,"旧版计时",old);
+            var scroll = Get<ScrollViewer>("TaskScroll");
+            scroll.Visibility = rows.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            scroll.ScrollToTop();
+        }
+
+        TextBlock AddTaskRow(StackPanel rows, string name, long ms)
+        {
+            var row = new DockPanel { Height = 24 };
+            var time = new TextBlock {
+                Text = StudyClock.Display(ms,true), FontFamily = new FontFamily("Consolas"),
+                FontSize = 14, Margin = new Thickness(5,2,1,0), Foreground = Color("#34735A")
+            };
+            DockPanel.SetDock(time,Dock.Right);
+            row.Children.Add(time);
+            row.Children.Add(new TextBlock { Text = name, ToolTip = name,
+                TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 13 });
+            rows.Children.Add(row);
+            return time;
+        }
+
         void UpdateTotals()
         {
             string key = StudyClock.Key(selected);
             long ms = monthBase + (currentMonth ? data.Session : 0);
             Label("MonthTotal","月累计  " + StudyClock.Display(ms,true));
             Label("DayTotal",StudyClock.Display(key == data.Today ? clock.Total : clock.ForDay(key),true));
+            if (runningDuration != null) runningDuration.Text = StudyClock.Display(runningBase + data.Session,true);
             if (todayCell != null) todayCell.Text = ShortTime(clock.Total);
         }
     }

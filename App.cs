@@ -67,6 +67,7 @@ namespace Bamboo
         {
             path = file;
             data = Journal.Load(path);
+            data.PrepareForOpen();
             clock = new StudyClock(data, DateTime.Now, Windows.GetTickCount64(), Windows.Idle());
             using (var xml = Resource("Main.xaml")) Win = (Window)XamlReader.Load(xml);
             using (var stream = Resource("forest.png"))
@@ -93,11 +94,17 @@ namespace Bamboo
             SetupCalendar();
             foreach (string id in new [] { "CancelOptions","Done","Cancel" })
                 Btn(id).Click += delegate { CloseSheet(); };
-            Btn("Pause").Click += delegate {
-                Tick();
-                data.State = data.State == Mode.Running ? Mode.Paused : Mode.Running;
-                Save(); Render();
+            var input = Get<TextBox>("TaskInput");
+            input.TextChanged += delegate { Render(); };
+            input.KeyDown += (s,e) => {
+                if (e.Key == Key.Return)
+                {
+                    e.Handled = true;
+                    ToggleTimer();
+                }
             };
+            Win.Loaded += delegate { if (data.State == Mode.Finished) input.Focus(); };
+            Btn("Pause").Click += delegate { ToggleTimer(); };
             Btn("Reset").Click += delegate {
                 Tick();
                 if (data.Session == 0) return;
@@ -116,19 +123,20 @@ namespace Bamboo
                 dialogDay = data.Today;
                 Btn("AfterFinish").Visibility = Visibility.Visible;
                 long duration = data.Session;
+                string task = data.TaskName;
                 clock.Finish();
                 Save(); Render();
                 Label("Question", "本次学习已结束");
-                Label("Body", "本次专注    " + StudyClock.Display(duration,true) + "\n今日累计    " + StudyClock.Display(clock.Total,true));
-                Btn("Confirm").Content = "开始下一次";
+                Label("Body", task + "\n本次专注    " + StudyClock.Display(duration,true) + "\n今日累计    " + StudyClock.Display(clock.Total,true));
+                Btn("Confirm").Content = "新建任务";
                 Btn("Cancel").Content = "完成";
                 Show("Dialog");
             };
             Btn("Confirm").Click += delegate {
                 Tick();
                 if (resetting) { if (dialogDay == data.Today) clock.Reset(); }
-                else data.State = Mode.Running;
                 Save(); CloseSheet();
+                if (!resetting) Get<TextBox>("TaskInput").Focus();
             };
             Win.PreviewKeyDown += (s,e) => {
                 if (e.Key == Key.Escape && Get<Grid>("Overlay").IsVisible)
@@ -148,6 +156,25 @@ namespace Bamboo
             lastSave = Windows.GetTickCount64();
             Render();
             ticker.Start();
+        }
+
+        void ToggleTimer()
+        {
+            Tick();
+            if (data.State == Mode.Finished)
+            {
+                var input = Get<TextBox>("TaskInput");
+                if (!clock.Start(input.Text))
+                {
+                    input.Focus();
+                    Label("StartHint","请填写有效的任务名称");
+                    return;
+                }
+                input.Clear();
+            }
+            else data.State = data.State == Mode.Running ? Mode.Paused : Mode.Running;
+            Save();
+            Render();
         }
 
         void SetPin()
@@ -214,7 +241,17 @@ namespace Bamboo
             string total = StudyClock.Display(clock.Total,true);
             Label("Total",total);
             if (CalendarOpen) UpdateTotals();
-            Label("Status",finished ? "已结束" : !running ? "已暂停" : active ? "专注中" : "空闲 · 已自动暂停");
+            string name = Get<TextBox>("TaskInput").Text;
+            Get<Border>("TaskEntry").Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
+            Get<Border>("TaskStatus").Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
+            Get<StackPanel>("IdleArea").Visibility = finished ? Visibility.Collapsed : Visibility.Visible;
+            Get<TextBlock>("StartHint").Visibility = finished ? Visibility.Visible : Visibility.Collapsed;
+            Get<TextBlock>("TaskHint").Visibility = name.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            Btn("Pause").IsEnabled = !finished || !string.IsNullOrWhiteSpace(name);
+            Label("StartHint", name.Trim().Length == 0 ? "先给这次学习取个名字" : "按回车或点击开始计时");
+            string status = !running ? "已暂停" : active ? "专注中" : "空闲暂停";
+            Label("Status",status + " · " + data.TaskName);
+            Get<TextBlock>("Status").ToolTip = data.TaskName;
             Get<System.Windows.Shapes.Ellipse>("Dot").Fill = active ? Live : Away;
             Get<Border>("Badge").Background = active ? LiveBg : AwayBg;
             long idleSeconds = Math.Min(clock.Idle,clock.Limit) / 1000;
